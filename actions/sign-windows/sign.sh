@@ -37,7 +37,7 @@ done <<< "$SIGNING_FILES"
 
 jsign="$RUNNER_TEMP/jsign-$JSIGN_VERSION.jar"
 curl -fsSL --retry 3 -o "$jsign" "https://github.com/ebourg/jsign/releases/download/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar"
-[ "$(shasum -a 256 < "$jsign" | cut -d ' ' -f 1)" = "$JSIGN_SHA256" ] || fail "jsign-$JSIGN_VERSION.jar has the wrong checksum"
+[ "$(openssl dgst -sha256 -r < "$jsign" | cut -d ' ' -f 1)" = "$JSIGN_SHA256" ] || fail "jsign-$JSIGN_VERSION.jar has the wrong checksum"
 
 github_token=$(curl -fsS --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -er .value | tr -d '\r')
