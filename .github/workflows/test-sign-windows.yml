@@ -1,0 +1,58 @@
+---
+name: Test Sign Windows Files
+
+"on":
+  pull_request:
+    paths:
+      - actions/sign-windows/**
+      - .github/workflows/test-sign-windows.yml
+
+permissions:
+  contents: read
+
+jobs:
+  # Signs with a stand-in for Azure, since the real service signs only for releases.
+  sign:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build an installer to sign
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends wixl
+          mkdir signed && touch signed/readme.txt
+          wixl -o signed/test.msi actions/sign-windows/test/test.wxs
+      - shell: bash
+        run: bash actions/sign-windows/test/test.sh signed
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-${{ matrix.os }}
+          path: |
+            signed/*.exe
+            signed/*.msi
+            signed/*.cer
+
+  # Windows has the last word on whether a signature is good.
+  verify:
+    needs: sign
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - shell: pwsh
+        run: |
+          foreach ($folder in Get-ChildItem -Directory signed-*) {
+            Import-Certificate "$folder/certificate.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+            foreach ($file in Get-ChildItem "$folder/*" -Include *.exe, *.msi) {
+              $signature = Get-AuthenticodeSignature $file
+              $expected = if ($file.Name -eq 'unsigned.exe') { 'NotSigned' } else { 'Valid' }
+              Write-Output "$($folder.Name)/$($file.Name): $($signature.Status), timestamp by $($signature.TimeStamperCertificate.Subject)"
+              if ($signature.Status -ne $expected) { throw "$($file.Name) is $($signature.Status), expected $expected" }
+              if ($expected -eq 'Valid' -and -not $signature.TimeStamperCertificate) { throw "$($file.Name) has no timestamp" }
+            }
+          }

@@ -1,0 +1,45 @@
+---
+# Sign Windows Files
+#
+# Signs .exe, .dll and .msi files with Azure Artifact Signing (formerly Trusted
+# Signing). Jsign does the signing, because Microsoft's own action runs only on
+# Windows and these files are cross-compiled on Linux.
+#
+# The job signs in to Azure with its GitHub OIDC token, so there is no secret to
+# store. Without a config the step does nothing, and the files stay unsigned.
+
+name: Sign Windows Files
+description: >-
+  Sign Windows executables and installers with Azure Artifact Signing, from a
+  Linux, macOS or Windows runner. Does nothing until signing is configured.
+
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  config:
+    description: >-
+      The WINDOWS_SIGNING variable: a JSON object with tenant_id, client_id,
+      endpoint, account and profile. Leave empty to skip signing.
+    required: false
+    default: ""
+  files:
+    description: Newline-separated paths or globs of the files to sign, in place.
+    required: true
+
+outputs:
+  signed:
+    description: "'true' when the files were signed, 'false' when signing was skipped."
+    value: ${{ steps.sign.outputs.signed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Sign Windows files
+      id: sign
+      shell: bash
+      env:
+        SIGNING_CONFIG: ${{ inputs.config }}
+        SIGNING_FILES: ${{ inputs.files }}
+      run: bash "$GITHUB_ACTION_PATH/sign.sh"

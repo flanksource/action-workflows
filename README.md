@@ -118,6 +118,59 @@ With the defaults this reclaims roughly 20–25 GB on `ubuntu-latest` in ~30–4
 
 </details>
 
+<details>
+<summary><strong>Sign Windows Files</strong></summary>
+
+A composite action that signs `.exe`, `.dll` and `.msi` files in place with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/overview), formerly Trusted Signing. It runs on Linux, macOS and Windows runners, so a cross-compiled binary can be signed in the job that built it.
+
+There is no secret to store: the job signs in to Azure with its GitHub OIDC token. Until the repository has a `WINDOWS_SIGNING` variable the step does nothing, and the files stay unsigned.
+
+**Usage:**
+
+Sign before anything hashes, zips or packages the file, and never compress it with UPX afterwards.
+
+```yaml
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      # ... build dist/app.exe ...
+      - uses: flanksource/action-workflows/actions/sign-windows@v1
+        with:
+          config: ${{ vars.WINDOWS_SIGNING }}
+          files: |
+            dist/*.exe
+```
+
+**Inputs:**
+
+| Input | Description |
+| --- | --- |
+| `config` | The `WINDOWS_SIGNING` variable. Signing is skipped when it is empty |
+| `files` | Newline-separated paths or globs. One that matches nothing fails the step |
+
+**Outputs:**
+
+- `signed`: `'true'` when the files were signed, `'false'` when signing was skipped.
+
+Once signing is configured, a failure to sign fails the job rather than releasing an unsigned file.
+
+**Setting up the account:**
+
+This is done once, by an owner of the Azure subscription and the GitHub repositories. The subscription has to be a paid one.
+
+1. Run [`actions/sign-windows/setup.sh account`](./actions/sign-windows/setup.sh). It creates the signing account, which starts the monthly charge.
+2. In the Azure portal, open the account, go to **Access control (IAM)** and give yourself the **Artifact Signing Identity Verifier** role. The command line cannot do that.
+3. Open **Identity validations** › **Organization** › **New identity** › **Public**, and enter the company exactly as it is registered. That name is what Windows shows as the publisher. Microsoft emails a link to verify the person as well, which expires after seven days.
+4. When the status is **Completed**, copy the identity validation ID and run `actions/sign-windows/setup.sh connect <id>`. It lets the release branches of the listed repositories sign, and sets `WINDOWS_SIGNING` on each.
+
+To sign in another repository, add it to `REPOS` in the script and run step 4 again.
+
+</details>
+
 ## Workflows
 
 <details>
