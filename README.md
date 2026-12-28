@@ -402,3 +402,59 @@ jobs:
 1. Runs `gh release edit <tag> --draft=false` against the calling repository, which publishes the release and creates the underlying git tag.
 
 </details>
+
+<details>
+<summary><strong>Mac Build</strong></summary>
+
+Runs a build script on `mac-builder`, our own Intel Mac. It has Xcode with an iPhone simulator, XcodeGen and jq. It is meant to be the only workflow that the Mac's runner group allows.
+
+**Usage:**
+
+```yaml
+on:
+  workflow_dispatch:
+
+jobs:
+  mac:
+    uses: flanksource/action-workflows/.github/workflows/mac-build.yml@<full commit SHA>
+    permissions:
+      contents: read
+    with:
+      go_version_file: go.mod
+      run: make mac-app
+      artifact_name: mac
+      artifact_path: dist/*
+    secrets:
+      certificates: ${{ secrets.MACOS_CERTIFICATES }}
+      certificates_password: ${{ secrets.MACOS_CERTIFICATES_PASSWORD }}
+```
+
+**Inputs:**
+
+- `run` (required): Bash script to run at the root of the calling repository. It stops at the first error.
+- `go_version_file` (default: none): file naming the Go version to install.
+- `artifact_name` (default: none) and `artifact_path`: what to upload.
+- `artifact_retention_days` (default: `7`): days to keep the artifact.
+- `timeout_minutes` (default: `45`): minutes after which the build is stopped.
+
+**Secrets**, all optional. The script finds them as follows:
+
+- `certificates` and `certificates_password`: Base64 of a `.p12` and its password. The certificates are in a temporary keychain, so `codesign --sign "Developer ID Application"` finds them.
+- `provisioning_profile`: Base64 of a profile, at `$PROVISIONING_PROFILE_FILE`.
+- `notary_key`, `notary_key_id` and `notary_issuer_id`: an App Store Connect API key, at `$NOTARY_KEY_FILE`, with `$NOTARY_KEY_ID` and `$NOTARY_ISSUER_ID`.
+
+**What it does:**
+
+1. Stops unless the calling workflow was started by hand. **This protects the Mac:** a pull request from a fork can call this workflow with any script, but cannot start it by hand.
+2. Runs the script on the Mac, which takes one job at a time and is kept between jobs.
+3. Removes the certificates and keys, also after a failure, and uploads the artifact.
+
+Nobody is signed in to the Mac's desktop, so it can't open Mac apps. It can't run Apple Silicon programs either.
+
+**Allow only this workflow on the Mac:** in the organization's Actions settings, open the runner group, choose **Selected workflows** and enter the line below. Callers must use the same commit, so change both together.
+
+```
+flanksource/action-workflows/.github/workflows/mac-build.yml@<full commit SHA>
+```
+
+</details>
