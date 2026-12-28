@@ -406,7 +406,14 @@ jobs:
 <details>
 <summary><strong>Mac Build</strong></summary>
 
-Runs a build script on `mac-builder`, our own Intel Mac. It has Xcode with an iPhone simulator, XcodeGen and jq. It is meant to be the only workflow that the Mac's runner group allows.
+Builds a repository on `mac-builder`, our own Intel Mac. It is meant to be the only workflow that the Mac's runner group allows.
+
+The caller can't pass a script. The build commands are in [`mac/`](./mac), one script per repository, and the workflow takes them from the same commit as itself. So the commit that the runner group allows fixes the workflow and the scripts together.
+
+| Repository | Targets |
+| --- | --- |
+| `telltale` | `test`, `mac`, `iphone`, `testflight` |
+| `time-kiosk` | `test`, `mac`, `iphone` |
 
 **Usage:**
 
@@ -420,10 +427,8 @@ jobs:
     permissions:
       contents: read
     with:
-      go_version_file: go.mod
-      run: make mac-app
-      artifact_name: mac
-      artifact_path: dist/*
+      target: mac
+      version: 1.2.3-rc.1
     secrets:
       certificates: ${{ secrets.MACOS_CERTIFICATES }}
       certificates_password: ${{ secrets.MACOS_CERTIFICATES_PASSWORD }}
@@ -431,27 +436,31 @@ jobs:
 
 **Inputs:**
 
-- `run` (required): Bash script to run at the root of the calling repository. It stops at the first error.
-- `go_version_file` (default: none): file naming the Go version to install.
-- `artifact_name` (default: none) and `artifact_path`: what to upload.
-- `artifact_retention_days` (default: `7`): days to keep the artifact.
-- `timeout_minutes` (default: `45`): minutes after which the build is stopped.
+- `target` (required): what to build, from the table above.
+- `version` (default: `0.0.0-dev`): version to build, without a prefix.
+- `go_version_file` (default: `go.mod`): file naming the Go version to install.
+- `artifact_name` (default: the target): name of the artifact with what was built, kept for 7 days. `test` and `testflight` upload nothing.
+- `timeout_minutes` (default: `60`): minutes after which the build is stopped.
 
-**Secrets**, all optional. The script finds them as follows:
+**Secrets**, all optional. Without `certificates` the build is unsigned:
 
-- `certificates` and `certificates_password`: Base64 of a `.p12` and its password. The certificates are in a temporary keychain, so `codesign --sign "Developer ID Application"` finds them.
-- `provisioning_profile`: Base64 of a profile, at `$PROVISIONING_PROFILE_FILE`.
-- `notary_key`, `notary_key_id` and `notary_issuer_id`: an App Store Connect API key, at `$NOTARY_KEY_FILE`, with `$NOTARY_KEY_ID` and `$NOTARY_ISSUER_ID`.
+- `certificates` and `certificates_password`: Base64 of a `.p12` and its password.
+- `provisioning_profile`: Base64 of a profile. `testflight` needs it.
+- `notary_key`, `notary_key_id` and `notary_issuer_id`: an App Store Connect API key, to notarize and for `testflight`.
+
+**Give secrets only to `mac` and `testflight`.** `test` and `iphone` run the repository's own test code, which could read them.
 
 **What it does:**
 
-1. Stops unless the calling workflow was started by hand. **This protects the Mac:** a pull request from a fork can call this workflow with any script, but cannot start it by hand.
+1. Stops unless the calling workflow was started by hand and `mac/` has a script for its repository. **This protects the Mac:** a pull request from a fork can call this workflow, but can't start it by hand.
 2. Runs the script on the Mac, which takes one job at a time and is kept between jobs.
-3. Removes the certificates and keys, also after a failure, and uploads the artifact.
+3. Removes the certificates and keys, also after a failure, and uploads what was built.
+
+**What the fixed scripts don't prevent:** the source code is still the caller's. Tests run it, and an XcodeGen project file can name commands to run. So whoever can push to a listed repository and start its workflow can still run code on the Mac.
 
 Nobody is signed in to the Mac's desktop, so it can't open Mac apps. It can't run Apple Silicon programs either.
 
-**Allow only this workflow on the Mac:** in the organization's Actions settings, open the runner group, choose **Selected workflows** and enter the line below. Callers must use the same commit, so change both together.
+**Allow only this workflow on the Mac:** in the organization's Actions settings, open the runner group, choose **Selected workflows** and enter the line below. Callers must use the same commit, so change both together, also after a change to a script.
 
 ```
 flanksource/action-workflows/.github/workflows/mac-build.yml@<full commit SHA>

@@ -1,43 +1,37 @@
 ---
 # The only workflow allowed to use mac-builder, a Mac of ours that is kept
-# between jobs. It runs any script its caller passes, so "allowed" has to stay
-# first: without it, a pull request from a fork could run code on that Mac.
+# between jobs. What it runs there is mac/<name of the calling repository>.sh
+# from this repository, at the commit the caller pinned. "allowed" has to stay
+# first: a pull request from a fork can call this workflow too.
 name: Mac Build
 
 "on":
   workflow_call:
     inputs:
-      run:
-        description: Bash script to run at the root of the calling repository.
+      target:
+        description: What the repository's script builds (e.g., test, mac or iphone).
         required: true
         type: string
+      version:
+        description: Version to build, without a prefix (e.g., 1.2.3-rc.1).
+        required: false
+        type: string
+        default: 0.0.0-dev
       go_version_file:
-        description: >-
-          File naming the Go version to install (e.g., go.mod). Set to an
-          empty string to install none.
+        description: File naming the Go version to install.
         required: false
         type: string
-        default: ""
+        default: go.mod
       artifact_name:
-        description: Name of the artifact to upload. Set to an empty string to upload none.
+        description: Name of the artifact with what was built. Defaults to the target.
         required: false
         type: string
         default: ""
-      artifact_path:
-        description: Newline-separated files to upload. Required with artifact_name.
-        required: false
-        type: string
-        default: ""
-      artifact_retention_days:
-        description: Days to keep the artifact.
-        required: false
-        type: number
-        default: 7
       timeout_minutes:
         description: Minutes after which the build is stopped.
         required: false
         type: number
-        default: 45
+        default: 60
     secrets:
       certificates:
         description: Base64 of a .p12 with the signing certificates. Omit it to build unsigned.
@@ -64,14 +58,31 @@ jobs:
   allowed:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
-      - name: Only builds started by hand may use the Mac
+      - name: Checkout build scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Only known builds, started by hand, may use the Mac
         env:
           EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.event.repository.name }}
+          VERSION: ${{ inputs.version }}
         run: |
           if [ "$EVENT" != workflow_dispatch ]; then
             echo "::error::mac-build runs only from workflow_dispatch, not from $EVENT"
+            exit 1
+          fi
+          if [ ! -f "mac/$REPOSITORY.sh" ]; then
+            echo "::error::There is no mac/$REPOSITORY.sh, so $REPOSITORY may not use the Mac"
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::The version is '$VERSION', not like 1.2.3 or 1.2.3-rc.1"
             exit 1
           fi
 
@@ -88,14 +99,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: source
+          persist-credentials: false
+
+      - name: Checkout build scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: scripts
           persist-credentials: false
 
       # Go's own caches stay on the Mac, so they are not restored from GitHub's.
       - name: Set up Go
-        if: inputs.go_version_file != ''
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version-file: ${{ inputs.go_version_file }}
+          go-version-file: source/${{ inputs.go_version_file }}
           cache: false
 
       # In a keychain of their own, in front of the ones the Mac already uses.
@@ -124,6 +143,7 @@ jobs:
             others=()
             while IFS= read -r other; do others+=("$other"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
             security list-keychains -d user -s "$keychain" "${others[@]}"
+            echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
           else
             echo "::notice::No signing certificates, so this build is unsigned"
           fi
@@ -141,9 +161,15 @@ jobs:
           fi
 
       - name: Build
+        working-directory: source
         env:
-          SCRIPT: ${{ inputs.run }}
-        run: bash -euo pipefail -c "$SCRIPT"
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.event.repository.name }}
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          mkdir "$RUNNER_TEMP/output"
+          bash "$GITHUB_WORKSPACE/scripts/mac/$REPOSITORY.sh" "$TARGET" "$RUNNER_TEMP/output"
 
       - name: Remove the signing certificates
         if: always()
@@ -153,11 +179,11 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
           fi
 
+      # Targets such as "test" build nothing to upload.
       - name: Upload artifact
-        if: inputs.artifact_name != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ inputs.artifact_name }}
-          path: ${{ inputs.artifact_path }}
-          if-no-files-found: error
-          retention-days: ${{ inputs.artifact_retention_days }}
+          name: ${{ inputs.artifact_name || inputs.target }}
+          path: ${{ runner.temp }}/output/*
+          if-no-files-found: ignore
+          retention-days: 7
