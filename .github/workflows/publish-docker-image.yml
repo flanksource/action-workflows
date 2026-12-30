@@ -65,6 +65,11 @@ name: Publish Docker Image
         required: false
         type: boolean
         default: true
+      login_to_dhi:
+        description: Log in to Docker Hardened Images (dhi.io) so builds can pull hardened base images.
+        required: false
+        type: boolean
+        default: false
       login_to_ecr:
         description: Log in to Amazon ECR before publishing.
         required: false
@@ -82,10 +87,10 @@ name: Publish Docker Image
         default: us-east-1
     secrets:
       docker_username:
-        description: Docker Hub username. Required when login_to_dockerhub is true.
+        description: Docker Hub username. Required when login_to_dockerhub or login_to_dhi is true.
         required: false
       docker_password:
-        description: Docker Hub password/token. Required when login_to_dockerhub is true.
+        description: Docker Hub password/token. Required when login_to_dockerhub or login_to_dhi is true.
         required: false
       aws_access_key_id:
         description: AWS access key ID. Required when login_to_ecr is true.
@@ -145,6 +150,14 @@ jobs:
         if: inputs.login_to_dockerhub
         uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
+          username: ${{ secrets.docker_username }}
+          password: ${{ secrets.docker_password }}
+
+      - name: Log in to Docker Hardened Images
+        if: inputs.login_to_dhi
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          registry: dhi.io
           username: ${{ secrets.docker_username }}
           password: ${{ secrets.docker_password }}
 
