@@ -270,13 +270,14 @@ jobs:
 - `build_args` (optional): Newline-separated Docker build args.
 - `cosign` (optional, default: `true`): Sign pushed image digests using cosign keyless.
 - `login_to_dockerhub` (optional, default: `true`): Log in to Docker Hub.
+- `login_to_dhi` (optional, default: `false`): Log in to Docker Hardened Images (`dhi.io`) with the Docker Hub credentials, so the Dockerfile can use hardened base images.
 - `login_to_ecr` (optional, default: `false`): Log in to Amazon ECR.
 - `ecr_registry_type` (optional, default: `public`): Amazon ECR registry type: `public` or `private`.
 - `aws_region` (optional, default: `us-east-1`): AWS region used for ECR login.
 
 **Secrets:**
 
-- `docker_username` / `docker_password`: Required when `login_to_dockerhub` is `true`.
+- `docker_username` / `docker_password`: Required when `login_to_dockerhub` or `login_to_dhi` is `true`.
 - `ghcr_username` / `ghcr_token`: Optional for `ghcr.io` tags. Defaults to `github.actor` / `GITHUB_TOKEN`.
 - `aws_access_key_id` / `aws_secret_access_key`: Required when `login_to_ecr` is `true`.
 
