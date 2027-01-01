@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Sign Windows Test" Manufacturer="Flanksource" Version="1.0.0" Language="1033"
+           UpgradeCode="3D2C1B7E-5B0B-4E0B-9B57-0C1D3B6A7F10">
+    <Package InstallerVersion="200" Compressed="yes" />
+    <Media Id="1" Cabinet="test.cab" EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Component Id="Readme" Guid="8F0E2B64-2C1D-4B1E-8E57-6D3A9C5F1B22">
+        <File Id="Readme" Source="signed/readme.txt" KeyPath="yes" />
+      </Component>
+    </Directory>
+    <Feature Id="Main"><ComponentRef Id="Readme" /></Feature>
+  </Product>
+</Wix>
