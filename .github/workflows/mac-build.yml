@@ -1,0 +1,189 @@
+---
+# The only workflow allowed to use mac-builder, a Mac of ours that is kept
+# between jobs. What it runs there is mac/<name of the calling repository>.sh
+# from this repository, at the commit the caller pinned. "allowed" has to stay
+# first: a pull request from a fork can call this workflow too.
+name: Mac Build
+
+"on":
+  workflow_call:
+    inputs:
+      target:
+        description: What the repository's script builds (e.g., test, mac or iphone).
+        required: true
+        type: string
+      version:
+        description: Version to build, without a prefix (e.g., 1.2.3-rc.1).
+        required: false
+        type: string
+        default: 0.0.0-dev
+      go_version_file:
+        description: File naming the Go version to install.
+        required: false
+        type: string
+        default: go.mod
+      artifact_name:
+        description: Name of the artifact with what was built. Defaults to the target.
+        required: false
+        type: string
+        default: ""
+      timeout_minutes:
+        description: Minutes after which the build is stopped.
+        required: false
+        type: number
+        default: 60
+    secrets:
+      certificates:
+        description: Base64 of a .p12 with the signing certificates. Omit it to build unsigned.
+        required: false
+      certificates_password:
+        description: Password of the .p12, required with certificates.
+        required: false
+      provisioning_profile:
+        description: Base64 of a provisioning profile.
+        required: false
+      notary_key:
+        description: Text of an App Store Connect API key (.p8).
+        required: false
+      notary_key_id:
+        description: ID of that key, required with notary_key.
+        required: false
+      notary_issuer_id:
+        description: Issuer ID of that key, required with notary_key.
+        required: false
+
+permissions: {}
+
+jobs:
+  allowed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Only known builds, started by hand, may use the Mac
+        env:
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.event.repository.name }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" != workflow_dispatch ]; then
+            echo "::error::mac-build runs only from workflow_dispatch, not from $EVENT"
+            exit 1
+          fi
+          if [ ! -f "mac/$REPOSITORY.sh" ]; then
+            echo "::error::There is no mac/$REPOSITORY.sh, so $REPOSITORY may not use the Mac"
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::The version is '$VERSION', not like 1.2.3 or 1.2.3-rc.1"
+            exit 1
+          fi
+
+  build:
+    needs: allowed
+    runs-on: [self-hosted, macOS, mac-builder]
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Checkout build scripts
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: scripts
+          persist-credentials: false
+
+      # Go's own caches stay on the Mac, so they are not restored from GitHub's.
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: source/${{ inputs.go_version_file }}
+          cache: false
+
+      # In a keychain of their own, in front of the ones the Mac already uses.
+      - name: Load the signing certificates
+        env:
+          CERTIFICATES: ${{ secrets.certificates }}
+          CERTIFICATES_PASSWORD: ${{ secrets.certificates_password }}
+          PROVISIONING_PROFILE: ${{ secrets.provisioning_profile }}
+          NOTARY_KEY: ${{ secrets.notary_key }}
+          NOTARY_KEY_ID: ${{ secrets.notary_key_id }}
+          NOTARY_ISSUER_ID: ${{ secrets.notary_issuer_id }}
+        run: |
+          umask 077
+          if [ -n "$CERTIFICATES" ]; then
+            : "${CERTIFICATES_PASSWORD:?is required with certificates}"
+            keychain="$RUNNER_TEMP/signing.keychain-db"
+            password=$(uuidgen)
+            security create-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 7200 "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            base64 -D <<< "$CERTIFICATES" > "$RUNNER_TEMP/certificates.p12"
+            security import "$RUNNER_TEMP/certificates.p12" -k "$keychain" -P "$CERTIFICATES_PASSWORD" \
+              -T /usr/bin/codesign -T /usr/bin/productsign
+            rm "$RUNNER_TEMP/certificates.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+            others=()
+            while IFS= read -r other; do others+=("$other"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
+            security list-keychains -d user -s "$keychain" "${others[@]}"
+            echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No signing certificates, so this build is unsigned"
+          fi
+          if [ -n "$PROVISIONING_PROFILE" ]; then
+            base64 -D <<< "$PROVISIONING_PROFILE" > "$RUNNER_TEMP/build.mobileprovision"
+            echo "PROVISIONING_PROFILE_FILE=$RUNNER_TEMP/build.mobileprovision" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$NOTARY_KEY" ]; then
+            printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+            {
+              echo "NOTARY_KEY_FILE=$RUNNER_TEMP/notary.p8"
+              echo "NOTARY_KEY_ID=${NOTARY_KEY_ID:?is required with notary_key}"
+              echo "NOTARY_ISSUER_ID=${NOTARY_ISSUER_ID:?is required with notary_key}"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        working-directory: source
+        env:
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.event.repository.name }}
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          mkdir "$RUNNER_TEMP/output"
+          bash "$GITHUB_WORKSPACE/scripts/mac/$REPOSITORY.sh" "$TARGET" "$RUNNER_TEMP/output"
+
+      - name: Remove the signing certificates
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/certificates.p12" "$RUNNER_TEMP/build.mobileprovision" "$RUNNER_TEMP/notary.p8"
+          if [ -e "$RUNNER_TEMP/signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
+          fi
+
+      # Targets such as "test" build nothing to upload.
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ inputs.artifact_name || inputs.target }}
+          path: ${{ runner.temp }}/output/*
+          if-no-files-found: ignore
+          retention-days: 7
